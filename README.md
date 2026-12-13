@@ -6,6 +6,18 @@ price calendar, explore the cheapest places to go, and watch prices. It also
 follows flights live with cockpit-style gauges, and keeps every flight you've
 taken in Flight Atlas, a globe of your travels with statistics.
 
+<p align="center">
+  <img src="docs/screenshots/atlas.png" alt="Flight Atlas: past flights on a globe with statistics" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/search.png" alt="Search results" width="19%">
+  <img src="docs/screenshots/explore.png" alt="Explore" width="19%">
+  <img src="docs/screenshots/upcoming.png" alt="My Upcoming" width="19%">
+  <img src="docs/screenshots/tracking.png" alt="Live tracking with gauges" width="19%">
+  <img src="docs/screenshots/history.png" alt="History" width="19%">
+</p>
+
 ## Tabs
 
 Search and Explore are always there; Watching, My Upcoming, Tracking and
