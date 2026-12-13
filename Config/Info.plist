@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Jet Setter looks through your calendars for flights you've booked and lists them under My Upcoming. Nothing leaves your Mac.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Jet Setter uses your location to fill in the nearest airport as where you're flying from.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Jet Setter uses your location to fill in the nearest airport as where you're flying from.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Jet Setter looks through your calendars for flights you've booked and lists them under My Upcoming. Nothing leaves your Mac.</string>
+</dict>
+</plist>

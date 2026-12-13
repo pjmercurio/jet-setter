@@ -1,0 +1,36 @@
+# Build output (./build_app.sh and Xcode)
+build/
+DerivedData/
+*.xcarchive
+*.dSYM
+*.dSYM.zip
+
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# Secrets, in case any are ever copied here (the app keeps keys in
+# ~/Library/Application Support/Jet Setter, outside the project)
+keys.json
+.env
+*.p12
+*.mobileprovision
