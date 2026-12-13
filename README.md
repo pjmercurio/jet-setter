@@ -10,13 +10,20 @@ taken in Flight Atlas, a globe of your travels with statistics.
   <img src="docs/screenshots/atlas.png" alt="Flight Atlas: past flights on a globe with statistics" width="100%">
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/search.png" alt="Search results" width="19%">
-  <img src="docs/screenshots/explore.png" alt="Explore" width="19%">
-  <img src="docs/screenshots/upcoming.png" alt="My Upcoming" width="19%">
-  <img src="docs/screenshots/tracking.png" alt="Live tracking with gauges" width="19%">
-  <img src="docs/screenshots/history.png" alt="History" width="19%">
-</p>
+<table align="center">
+  <tr>
+    <td align="center" width="50%"><b>My Upcoming</b><br><br><img src="docs/screenshots/upcoming.png" alt="My Upcoming: flights from your calendar on a map"></td>
+    <td align="center" width="50%"><b>Live tracking</b><br><br><img src="docs/screenshots/tracking.png" alt="Live tracking with cockpit gauges"></td>
+  </tr>
+</table>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><b>Search</b><br><br><img src="docs/screenshots/search.png" alt="Search results"></td>
+    <td align="center" width="33%"><b>Explore</b><br><br><img src="docs/screenshots/explore.png" alt="Explore: cheapest places to go"></td>
+    <td align="center" width="33%"><b>History</b><br><br><img src="docs/screenshots/history.png" alt="History: past flights at a glance"></td>
+  </tr>
+</table>
 
 ## Tabs
 
