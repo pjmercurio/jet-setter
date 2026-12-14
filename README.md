@@ -1,4 +1,4 @@
-<h1 align="center">Jet Setter <img src="docs/logo.png" alt="Jet Setter logo: a plane flying around a globe" height="40" align="center"></h1>
+<h1 align="center">Jet Setter <img src="docs/logo.png" alt="Jet Setter logo: a plane flying around a globe" height="40" align="top"></h1>
 
 A macOS menu bar app for finding cheap flights, in the spirit of the big
 flight-search sites: search a route, compare Best / Cheapest / Fastest, scan a
