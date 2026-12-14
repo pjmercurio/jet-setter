@@ -11,7 +11,9 @@ struct HistoryView: View {
     var body: some View {
         FitScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                AtlasMapView(flights: history.flights, globe: false, highlighted: nil, zoom: zoom) { _ in open() }
+                AtlasMapView(flights: history.flights, globe: false, highlighted: nil, zoom: zoom,
+                             select: { _ in open() }, focusBusiest: true,
+                             padding: NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24))
                     .frame(height: 200)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(alignment: .topTrailing) { MapZoomButtons(zoom: zoom) }

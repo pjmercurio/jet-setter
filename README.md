@@ -1,4 +1,8 @@
-# Jet Setter
+<p align="center">
+  <img src="docs/logo.png" alt="Jet Setter logo: a plane flying around a globe" width="160">
+</p>
+
+<h1 align="center">Jet Setter</h1>
 
 A macOS menu bar app for finding cheap flights, in the spirit of the big
 flight-search sites: search a route, compare Best / Cheapest / Fastest, scan a
@@ -136,4 +140,4 @@ The app is signed to run locally (ad-hoc).
       Views/      search, results, price calendar, explore, alerts, upcoming,
                   tracking and live flight pages, gauges, Flight Atlas
     Config/       Info.plist and entitlements
-    tools/        app icon generator (make_app_icon.sh)
+    tools/        app icon and logo generator (make_app_icon.sh)

@@ -508,6 +508,9 @@ struct AtlasMapView: NSViewRepresentable {
     let highlighted: String?
     let zoom: MapZoom
     let select: (String) -> Void
+    /// Fit to where most of the flying is (the busiest airports, not every far-off trip).
+    var focusBusiest = false
+    var padding = NSEdgeInsets(top: 60, left: 50, bottom: 90, right: 50)
 
     struct Leg: Hashable { let a: String; let b: String }
 
@@ -606,11 +609,41 @@ struct AtlasMapView: NSViewRepresentable {
         }
         m.addAnnotations(stops)
         if refit, !lines.isEmpty {
-            var rect = lines.reduce(MKMapRect.null) { $0.union($1.boundingMapRect) }
+            var rect = focusBusiest ? Self.busiest(visits) ?? .null : .null
+            if rect.isNull { rect = lines.reduce(MKMapRect.null) { $0.union($1.boundingMapRect) } }
             // A single short hop: don't zoom right in.
             if rect.size.width < 2_000_000 { rect = rect.insetBy(dx: -1_000_000, dy: -1_000_000) }
-            m.setVisibleMapRect(rect, edgePadding: NSEdgeInsets(top: 60, left: 50, bottom: 90, right: 50), animated: false)
+            m.setVisibleMapRect(rect, edgePadding: padding, animated: false)
         }
+    }
+
+    /// The area holding most visits: airports nearest the visit-weighted middle
+    /// (a weighted median, so a few long-haul trips don't drag it), taken until they
+    /// cover 85% of all visits.
+    static func busiest(_ visits: [String: Int]) -> MKMapRect? {
+        let spots = visits.compactMap { code, n -> (MKMapPoint, Int)? in
+            guard let l = Places.location(code) else { return nil }
+            return (MKMapPoint(CLLocationCoordinate2D(latitude: l.lat, longitude: l.lon)), n)
+        }
+        let total = spots.reduce(0) { $0 + $1.1 }
+        guard total > 0 else { return nil }
+        func median(_ key: (MKMapPoint) -> Double) -> Double {
+            var acc = 0
+            for (p, n) in spots.sorted(by: { key($0.0) < key($1.0) }) {
+                acc += n
+                if acc * 2 >= total { return key(p) }
+            }
+            return 0
+        }
+        let mid = MKMapPoint(x: median { $0.x }, y: median { $0.y })
+        var rect = MKMapRect.null
+        var covered = 0
+        for (p, n) in spots.sorted(by: { $0.0.distance(to: mid) < $1.0.distance(to: mid) }) {
+            rect = rect.union(MKMapRect(origin: p, size: MKMapSize(width: 0, height: 0)))
+            covered += n
+            if Double(covered) >= Double(total) * 0.85 { break }
+        }
+        return rect
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
