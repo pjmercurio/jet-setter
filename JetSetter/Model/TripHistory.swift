@@ -24,6 +24,8 @@ struct PastFlight: Codable, Identifiable, Hashable {
     var cabin: String?
     var notes: String?
     var source: Source = .imported
+    /// Last added or edited, so iCloud sync can tell which copy is newer.
+    var modified: Date?
 
     /// "UA 123"
     var flightCode: String? {
@@ -58,8 +60,9 @@ struct PastFlight: Codable, Identifiable, Hashable {
     }()
 }
 
-/// Every flight taken, kept on this Mac. Filled by importing a spreadsheet, and
-/// (with the Settings switch on) by tracked and calendar flights once they've landed.
+/// Every flight taken, kept on this Mac and (with the Settings switch on) in iCloud Drive.
+/// Filled by importing a spreadsheet, and (with auto-add on) by tracked and calendar
+/// flights once they've landed.
 @MainActor
 final class TripHistory: ObservableObject {
     @Published private(set) var flights: [PastFlight] = []
@@ -68,13 +71,8 @@ final class TripHistory: ObservableObject {
     static let autoAddKey = "autoAddHistory"
     static var autoAdd: Bool { UserDefaults.standard.bool(forKey: autoAddKey) }
 
-    /// Keys of flights the user deleted, so auto-add doesn't bring them back.
-    private var removedKeys: Set<String> = []
-
-    private struct Stored: Codable {
-        var flights: [PastFlight]
-        var removed: [String]
-    }
+    /// Keys of flights the user deleted, and when, so auto-add and other Macs don't bring them back.
+    private var removedKeys: [String: Date] = [:]
 
     private var file: URL {
         let dir = AppData.folder
@@ -82,16 +80,25 @@ final class TripHistory: ObservableObject {
         return dir.appendingPathComponent("history.json")
     }
 
+    private var stored: HistoryFile { HistoryFile(flights: flights, tombstones: removedKeys) }
+
     init() {
-        if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Stored.self, from: d) {
-            flights = s.flights.sorted { $0.date > $1.date }
-            removedKeys = Set(s.removed)
+        if let d = try? Data(contentsOf: file), let s = HistoryFile.decode(d) {
+            flights = s.flights
+            removedKeys = s.tombstones
         }
+        if Self.sync { startSync() }
     }
 
     private func save() {
-        let s = Stored(flights: flights, removed: Array(removedKeys))
-        if let d = try? JSONEncoder().encode(s) { try? d.write(to: file, options: .atomic) }
+        writeLocal(stored)
+        if Self.sync { syncNow() }
+    }
+
+    private func writeLocal(_ s: HistoryFile) {
+        try? s.encoded().write(to: file, options: .atomic)
+        AtlasPeople.publish(s.flights)
+        SaverFeedBuilder.shared.scheduleRebuild()
     }
 
     /// Adds flights not already there; returns how many were new.
@@ -99,15 +106,17 @@ final class TripHistory: ObservableObject {
     func add(_ new: [PastFlight], evenIfRemoved: Bool = true) -> Int {
         var keys = Set(flights.map(\.key))
         var added = 0
-        for f in new where !keys.contains(f.key) {
-            if !evenIfRemoved, removedKeys.contains(f.key) { continue }
+        let now = Date()
+        for var f in new where !keys.contains(f.key) {
+            if !evenIfRemoved, removedKeys[f.key] != nil { continue }
             keys.insert(f.key)
-            removedKeys.remove(f.key)
+            removedKeys[f.key] = nil
+            f.modified = now
             flights.append(f)
             added += 1
         }
         if added > 0 {
-            flights.sort { $0.date > $1.date }
+            flights = HistoryFile.sorted(flights)
             save()
         }
         return added
@@ -116,21 +125,105 @@ final class TripHistory: ObservableObject {
     /// Replaces a flight with an edited copy (same id).
     func update(_ f: PastFlight) {
         guard let i = flights.firstIndex(where: { $0.id == f.id }) else { add([f]); return }
+        var f = f
+        f.modified = Date()
+        removedKeys[f.key] = nil
         flights[i] = f
-        flights.sort { $0.date > $1.date }
+        flights = HistoryFile.sorted(flights)
         save()
     }
 
     func remove(_ ids: Set<UUID>) {
-        for f in flights where ids.contains(f.id) { removedKeys.insert(f.key) }
+        let now = Date()
+        for f in flights where ids.contains(f.id) { removedKeys[f.key] = now }
         flights.removeAll { ids.contains($0.id) }
         save()
     }
 
     func removeAll() {
-        flights.forEach { removedKeys.insert($0.key) }
+        let now = Date()
+        flights.forEach { removedKeys[$0.key] = now }
         flights = []
         save()
+    }
+
+    // MARK: iCloud Drive sync
+
+    /// Settings: keep the history in iCloud Drive, shared by every Mac on this Apple ID.
+    static let syncKey = "syncHistoryICloud"
+    static var sync: Bool { UserDefaults.standard.bool(forKey: syncKey) }
+
+    enum SyncState: Equatable {
+        case off, syncing, synced(Date), failed(String)
+    }
+    @Published private(set) var syncState: SyncState = .off
+
+    private var syncing = false
+    private var syncAgain = false
+    private var lastCloudDate: Date?
+    private var syncTimer: Timer?
+
+    /// Call when the Settings switch changes.
+    func syncSettingChanged() {
+        if Self.sync { startSync() } else { stopSync() }
+    }
+
+    private func startSync() {
+        syncNow()
+        syncTimer?.invalidate()
+        // Another Mac's changes arrive as a new file; look for one every half minute.
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkCloud() }
+        }
+    }
+
+    private func stopSync() {
+        syncTimer?.invalidate()
+        syncTimer = nil
+        syncState = .off
+    }
+
+    /// Syncs if the iCloud copy changed since the last look.
+    func checkCloud() {
+        guard Self.sync, !syncing else { return }
+        let changed = CloudHistory.modificationDate()
+        if changed != lastCloudDate { syncNow() }
+    }
+
+    /// Merges this Mac's history with the iCloud Drive copy and saves the result to both.
+    func syncNow() {
+        guard Self.sync else { return }
+        if syncing { syncAgain = true; return }
+        syncing = true
+        if case .synced = syncState {} else { syncState = .syncing }
+        let local = stored
+        Task.detached(priority: .utility) {
+            let result = CloudHistory.exchange(local)
+            await MainActor.run { self.finishSync(result) }
+        }
+    }
+
+    private func finishSync(_ result: Result<(HistoryFile, Date?), CloudHistory.Failure>) {
+        syncing = false
+        switch result {
+        case .success(let (merged, date)):
+            lastCloudDate = date
+            // Changes made here while the sync ran are merged in too.
+            let now = HistoryFile.merge(stored, merged)
+            if now != stored {
+                flights = now.flights
+                removedKeys = now.tombstones
+                writeLocal(now)
+            }
+            if now != merged { syncAgain = true }
+            syncState = .synced(Date())
+        case .failure(let e):
+            syncState = .failed(e.message)
+        }
+        if syncAgain, Self.sync {
+            syncAgain = false
+            syncNow()
+        }
     }
 
     // MARK: Auto-add

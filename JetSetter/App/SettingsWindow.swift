@@ -1,4 +1,5 @@
 import AppKit
+import Photos
 import ServiceManagement
 import SwiftUI
 
@@ -10,7 +11,8 @@ enum SettingsWindow {
     static func show() {
         (NSApp.delegate as? AppDelegate)?.closePopover()
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            guard let history = (NSApp.delegate as? AppDelegate)?.history else { return }
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView().environmentObject(history)))
             w.title = "Jet Setter Settings"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
@@ -25,15 +27,17 @@ enum SettingsWindow {
 }
 
 struct SettingsView: View {
-    @State private var duffel = Keys.value(.duffel) ?? ""
-    @State private var travelpayouts = Keys.value(.travelpayouts) ?? ""
-    @State private var marker = Keys.value(.marker) ?? ""
     @State private var serpapi = Keys.value(.serpapi) ?? ""
     @State private var usage: SerpApi.Usage?
     @State private var saved = false
     @AppStorage(Prefs.currencyKey) private var currency = "USD"
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage(TripHistory.autoAddKey) private var autoAdd = false
+    @AppStorage(TripHistory.syncKey) private var syncHistory = false
+    @EnvironmentObject private var history: TripHistory
+    @ObservedObject private var saver = SaverFeedBuilder.shared
+    @State private var saverInstalled = SaverInstaller.installed
+    @State private var saverProblem: String?
 
     var body: some View {
         Form {
@@ -48,6 +52,15 @@ struct SettingsView: View {
                 .onChange(of: autoAdd) { _, on in
                     if on { UserDefaults.standard.set(Date(), forKey: TripHistory.autoAddSinceKey) }
                 }
+                Toggle(isOn: $syncHistory) {
+                    Text("Sync Flight Atlas with iCloud Drive")
+                    Text(syncDetail)
+                }
+                .onChange(of: syncHistory) { _, _ in history.syncSettingChanged() }
+                if case .failed(let message) = history.syncState, syncHistory {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 Toggle("Launch at Login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
                         do {
@@ -57,6 +70,8 @@ struct SettingsView: View {
                         }
                     }
             }
+
+            saverSection
 
             Section {
                 keyField("SerpApi key", text: $serpapi, prompt: "64-character key")
@@ -77,18 +92,6 @@ struct SettingsView: View {
                             .tint(u.left < u.perMonth / 10 ? .red : u.left < u.perMonth / 4 ? .orange : .green)
                     }
                 }
-                keyField("Duffel access token", text: $duffel, prompt: "duffel_live_… or duffel_test_…")
-                Text("Live fares straight from airlines, used for route searches and watched trips. Free to search. [Sign up at duffel.com](https://duffel.com) and create an access token in the dashboard; read-only is enough.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if duffel.hasPrefix("duffel_test_") {
-                    Label("This is a test token, so Jet Setter ignores it (test searches only return made-up \"Duffel Airways\" fares) and uses Travelpayouts. Add a live token (duffel_live_…) for live fares.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-                keyField("Travelpayouts API token", text: $travelpayouts, prompt: "32-character token")
-                Text("Recent cached prices from Aviasales, used for the price calendar, Explore, and searches when there's no Duffel token. [Sign up at travelpayouts.com](https://www.travelpayouts.com) and copy the API token from your account.")
-                    .font(.caption).foregroundStyle(.secondary)
-                keyField("Affiliate marker (optional)", text: $marker, prompt: "Travelpayouts marker", secure: false)
             } header: {
                 Text("API keys")
             } footer: {
@@ -99,9 +102,6 @@ struct SettingsView: View {
                 if saved { Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 Spacer()
                 Button("Save") {
-                    Keys.set(.duffel, duffel)
-                    Keys.set(.travelpayouts, travelpayouts)
-                    Keys.set(.marker, marker)
                     Keys.set(.serpapi, serpapi)
                     saved = true
                     SettingsWindow.close()
@@ -112,11 +112,95 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: duffel) { _, _ in saved = false }
-        .onChange(of: travelpayouts) { _, _ in saved = false }
-        .onChange(of: marker) { _, _ in saved = false }
         .onChange(of: serpapi) { _, _ in saved = false }
         .task { usage = await SerpApi.usage() }
+    }
+
+    // MARK: Screen saver
+
+    private var saverSection: some View {
+        Section("Screen Saver") {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Flight Atlas screen saver")
+                    Text(saverStatus).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                if saverInstalled {
+                    Button("Open Settings…") { SaverInstaller.openSettings() }
+                } else {
+                    Button("Install") { installSaver() }.disabled(SaverInstaller.bundled == nil)
+                }
+            }
+            if let p = saver.photoProblem, saverProblem == nil {
+                HStack(alignment: .firstTextBaseline) {
+                    Label(p, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Open Privacy Settings…") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!)
+                    }
+                    .controlSize(.small)
+                }
+            }
+            if let saverProblem {
+                Label(saverProblem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if saverInstalled {
+                HStack {
+                    if saver.building {
+                        ProgressView().controlSize(.small)
+                        Text("Picking routes and photos…").font(.caption).foregroundStyle(.secondary)
+                    } else if let s = saver.summary {
+                        Text("Ready: \(s)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Refresh") { Task { await saver.build(history.flights) } }
+                        .controlSize(.small).disabled(saver.building)
+                    Button("Remove", role: .destructive) {
+                        SaverInstaller.uninstall()
+                        saverInstalled = false
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private var saverStatus: String {
+        let savior = SaverInstaller.screenSaviorURL != nil
+        if saverInstalled {
+            return savior ? "Installed. Pick Jet Setter in Screen Savior’s menu, or in System Settings › Screen Saver."
+                          : "Installed. Pick Jet Setter in System Settings › Screen Saver."
+        }
+        return "Flies each of your routes on a globe, then shows photos from the trip."
+            + (savior ? " Appears in Screen Savior and in System Settings." : " Adds it to System Settings › Screen Saver.")
+    }
+
+    private func installSaver() {
+        do {
+            try SaverInstaller.install()
+            saverInstalled = true
+            saverProblem = nil
+            Task { await saver.build(history.flights) }
+        } catch {
+            saverProblem = "Couldn’t install the screen saver: \(error.localizedDescription)"
+        }
+    }
+
+    private var syncDetail: String {
+        let base = "Keeps your flights in iCloud Drive › Jet Setter, so every Mac signed in to your Apple ID has them."
+        switch history.syncState {
+        case .synced(let d) where syncHistory:
+            return base + " Last synced \(d.formatted(date: .omitted, time: .shortened))."
+        case .syncing where syncHistory:
+            return base + " Syncing…"
+        default:
+            return base
+        }
     }
 
     private func keyField(_ title: String, text: Binding<String>, prompt: String, secure: Bool = true) -> some View {

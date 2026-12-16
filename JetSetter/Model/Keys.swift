@@ -8,11 +8,11 @@ import Security
 /// new app to the keychain and it asks for your password again.
 enum Keys {
     enum Name: String, CaseIterable {
-        case duffel = "duffel-token"
-        case travelpayouts = "travelpayouts-token"
-        case marker = "travelpayouts-marker"
         case serpapi = "serpapi-key"
     }
+
+    /// Keys for services Jet Setter no longer uses (Duffel, Travelpayouts), removed on first load.
+    private static let retired = ["duffel-token", "travelpayouts-token", "travelpayouts-marker"]
 
     private static var cache: [String: String]?
     private static let lock = NSLock()
@@ -30,6 +30,10 @@ enum Keys {
             // First run after the move: bring keys over from the keychain once.
             for n in Name.allCases { if let v = keychainValue(n) { keys[n.rawValue] = v } }
             if !keys.isEmpty { write(keys) }
+        }
+        if retired.contains(where: { keys[$0] != nil }) {
+            retired.forEach { keys[$0] = nil }
+            write(keys)
         }
         cache = keys
         return keys
@@ -58,12 +62,6 @@ enum Keys {
         NotificationCenter.default.post(name: .keysChanged, object: nil)
     }
 
-    /// A usable Duffel key. Test tokens are ignored: they only return made-up
-    /// "Duffel Airways" fares, so searches use Travelpayouts instead.
-    static var hasDuffel: Bool { value(.duffel) != nil && !duffelIsTest }
-    /// Duffel test tokens return made-up fares from "Duffel Airways".
-    static var duffelIsTest: Bool { value(.duffel)?.hasPrefix("duffel_test_") ?? false }
-    static var hasTravelpayouts: Bool { value(.travelpayouts) != nil }
     static var hasSerpApi: Bool { value(.serpapi) != nil }
 
     /// Where earlier versions kept the keys.

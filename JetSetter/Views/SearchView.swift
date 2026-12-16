@@ -2,14 +2,12 @@ import AppKit
 import SwiftUI
 
 /// Route search: the form (collapsing to a summary once there are results),
-/// Best / Cheapest / Fastest tabs, a stops filter, and the price calendar.
+/// Best / Cheapest / Fastest tabs and a stops filter. Fares come from Google Flights (SerpApi).
 struct SearchView: View {
-    var goExplore: () -> Void
     @EnvironmentObject private var s: SearchStore
     @EnvironmentObject private var alerts: AlertStore
     @EnvironmentObject private var tracking: TrackingStore
     @AppStorage("selectedTab") private var tab = Tab.search
-    @State private var showCalendar = false
     @State private var dropdownOpen = false
 
     var body: some View { searchBody }
@@ -26,14 +24,9 @@ struct SearchView: View {
             .padding(12)
             .zIndex(1) // let the airport dropdown float over the results
             Divider()
-            if showCalendar {
-                CalendarView(close: { showCalendar = false })
-            } else {
-                results
-            }
+            results
         }
         .onChange(of: s.searched) { _, q in if q != nil { s.editing = false } }
-        .onChange(of: s.editing) { _, e in if e { showCalendar = false } }
     }
 
     // MARK: Form
@@ -61,7 +54,6 @@ struct SearchView: View {
 
                     // Go: runs the search (also Return, when no field is being typed in).
                     Button {
-                        showCalendar = false
                         s.search()
                     } label: {
                         Text("Go!")
@@ -98,13 +90,11 @@ struct SearchView: View {
                 Spacer()
                 Stepper("\(s.adults) adult\(s.adults == 1 ? "" : "s")", value: $s.adults, in: 1...9)
                     .fixedSize()
-                if Keys.hasDuffel || Keys.hasSerpApi {
-                    Picker("Cabin", selection: $s.cabin) {
-                        ForEach(Cabin.allCases) { Text($0.name).tag($0) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
+                Picker("Cabin", selection: $s.cabin) {
+                    ForEach(Cabin.allCases) { Text($0.name).tag($0) }
                 }
+                .labelsHidden()
+                .fixedSize()
             }
             .font(.callout)
 
@@ -127,15 +117,6 @@ struct SearchView: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
-                Button {
-                    s.calendarMonth = s.depart
-                    showCalendar = true
-                    s.loadCalendar()
-                } label: {
-                    Label("Price calendar", systemImage: "calendar")
-                }
-                .disabled(s.from == nil || s.to == nil)
-                .help("Cheapest recent fare for each day of the month")
             }
             .onChange(of: s.depart) { _, d in
                 if s.returning < d { s.returning = Calendar.current.date(byAdding: .day, value: 7, to: d)! }
@@ -147,7 +128,6 @@ struct SearchView: View {
     /// Return in From/To: search once both are filled in.
     private func submit() {
         guard s.query != nil else { return }
-        showCalendar = false
         s.search()
     }
 
@@ -157,7 +137,7 @@ struct SearchView: View {
                 if let q = s.searched {
                     Text("\(q.from.cityName ?? q.from.name) \(q.isReturn ? "⇄" : "→") \(q.to.cityName ?? q.to.name)")
                         .font(.headline).lineLimit(1)
-                    Text("\(q.datesText) · \(q.adults) adult\(q.adults == 1 ? "" : "s")\(Keys.hasDuffel || Keys.hasSerpApi ? " · \(q.cabin.name)" : "")\(s.airline.isEmpty ? "" : " · \(AirlineChoices.name(s.airline))")")
+                    Text("\(q.datesText) · \(q.adults) adult\(q.adults == 1 ? "" : "s")· \(q.cabin.name)\(s.airline.isEmpty ? "" : " · \(AirlineChoices.name(s.airline))")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -172,12 +152,6 @@ struct SearchView: View {
                 .disabled(watching)
                 .help(watching ? "Watching this trip's price" : "Watch this trip: get a notification when it gets cheaper")
             }
-            Button {
-                s.calendarMonth = s.depart
-                showCalendar.toggle()
-                if showCalendar { s.loadCalendar() }
-            } label: { Image(systemName: "calendar") }
-            .help("Price calendar")
             Button("Edit") { s.editing = true }
         }
     }
@@ -189,7 +163,7 @@ struct SearchView: View {
         if s.loading {
             VStack(spacing: 10) {
                 ProgressView()
-                Text(Keys.hasSerpApi ? "Searching Google Flights…" : Keys.hasDuffel ? "Asking airlines for live fares…" : "Finding prices…")
+                Text("Searching Google Flights…")
                     .font(.callout).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -199,11 +173,12 @@ struct SearchView: View {
             VStack(spacing: 12) {
                 Image(systemName: "airplane.circle").font(.system(size: 34)).foregroundStyle(.tertiary)
                 Text("Where to?").font(.headline)
-                Text("Pick where you're flying from and to, or explore the cheapest places to go.")
+                Text("Pick where you're flying from and to.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Explore everywhere", action: goExplore)
-                if !Keys.hasDuffel && !Keys.hasTravelpayouts && !Keys.hasSerpApi {
-                    Button("Add API keys…") { SettingsWindow.show() }.buttonStyle(.link)
+                if !Keys.hasSerpApi {
+                    Text("Fares come from Google Flights, through a free SerpApi key.")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button("Add a SerpApi key…") { SettingsWindow.show() }.buttonStyle(.link)
                 }
             }
             .padding(30)
@@ -211,13 +186,6 @@ struct SearchView: View {
         } else {
             VStack(spacing: 0) {
                 sortTabs.padding(.horizontal, 12).padding(.top, 10)
-                if s.results.first?.source == .live, Keys.duffelIsTest {
-                    Label("Duffel test token: these fares are made up. Add a live token (duffel_live_…) in Settings for real prices.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12).padding(.top, 8)
-                }
                 if let i = s.insights, let level = i.level {
                     let color: Color = level == "low" ? .green : level == "high" ? .red : .secondary
                     HStack(spacing: 6) {
@@ -239,18 +207,9 @@ struct SearchView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12).padding(.top, 4)
                 }
-                if let note = s.note {
-                    Label(note, systemImage: "calendar.badge.exclamationmark")
-                        .font(.caption).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12).padding(.top, 8)
-                }
                 HStack {
                     Text("\(s.shown.count) results").font(.caption).foregroundStyle(.secondary)
-                    if s.results.first?.source == .cached {
-                        Text("· recent prices")
-                            .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
-                    } else if s.results.first?.source == .google {
+                    if s.results.first?.source == .google {
                         Text("· Google Flights\(s.serpUsage.map { " · \($0.left) searches left" } ?? "")")
                             .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                     }

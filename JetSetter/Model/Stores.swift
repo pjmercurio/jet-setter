@@ -42,8 +42,6 @@ final class SearchStore: ObservableObject {
     @Published private(set) var searched: TripQuery?
     @Published private(set) var loading = false
     @Published var error: String?
-    /// Shown above results, e.g. when cached prices are for nearby dates.
-    @Published private(set) var note: String?
     /// Google's read on prices for the trip (SerpApi searches).
     @Published private(set) var insights: SerpApi.Insights?
     /// SerpApi searches left this month, refreshed after each search.
@@ -70,29 +68,25 @@ final class SearchStore: ObservableObject {
             flightsLog.notice("search: missing from/to (from=\(self.from?.code ?? "nil", privacy: .public) to=\(self.to?.code ?? "nil", privacy: .public))")
             return
         }
-        flightsLog.notice("search: \(q.from.code, privacy: .public)-\(q.to.code, privacy: .public) \(Fmt.apiDay(q.depart), privacy: .public) return=\(q.returning.map(Fmt.apiDay) ?? "-", privacy: .public) duffel=\(Keys.hasDuffel)")
+        flightsLog.notice("search: \(q.from.code, privacy: .public)-\(q.to.code, privacy: .public) \(Fmt.apiDay(q.depart), privacy: .public) return=\(q.returning.map(Fmt.apiDay) ?? "-", privacy: .public) serpapi=\(Keys.hasSerpApi)")
         task?.cancel()
         editing = false
         loading = true
         error = nil
-        note = nil
         insights = nil
         results = []
         searched = q
         task = Task {
             defer { if !Task.isCancelled { loading = false } }
             do {
-                let offers: [Offer]
-                if Keys.hasSerpApi {
-                    let r = try await SerpApi.search(q)
-                    offers = r.offers
-                    insights = r.insights
-                    Task { serpUsage = await SerpApi.usage() }
-                } else if Keys.hasDuffel {
-                    offers = try await Duffel.search(q)
-                } else {
-                    offers = try await cachedFares(q)
+                guard Keys.hasSerpApi else {
+                    error = "Add a SerpApi key in Settings to search Google Flights."
+                    return
                 }
+                let r = try await SerpApi.search(q)
+                let offers = r.offers
+                insights = r.insights
+                Task { serpUsage = await SerpApi.usage() }
                 guard !Task.isCancelled else { return }
                 flightsLog.notice("search: \(offers.count) offers")
                 results = offers
@@ -104,29 +98,6 @@ final class SearchStore: ObservableObject {
                 self.error = error.localizedDescription
             }
         }
-    }
-
-    /// Cached prices for the exact dates; when there are none (they only exist
-    /// for dates people searched recently), the closest dates in the same month.
-    private func cachedFares(_ q: TripQuery) async throws -> [Offer] {
-        let exact = try await Travelpayouts.prices(from: q.from.code, to: q.to.code, departure: Fmt.apiDay(q.depart),
-                                                   returning: q.returning.map(Fmt.apiDay), oneWay: !q.isReturn, limit: 30)
-        if !exact.isEmpty { return exact }
-        let month = try await Travelpayouts.prices(from: q.from.code, to: q.to.code, departure: Fmt.apiMonth(q.depart),
-                                                   returning: q.returning.map(Fmt.apiMonth), oneWay: !q.isReturn, limit: 100)
-        guard !month.isEmpty else { return [] }
-        // Closest to the requested dates first (days off, outbound and return), cheapest breaking ties.
-        func off(_ o: Offer) -> Int {
-            func days(_ a: Date?, _ b: Date?) -> Int {
-                guard let a, let b else { return 0 }
-                return abs(Calendar.current.dateComponents([.day], from: a, to: b).day ?? 0)
-            }
-            return days(Fmt.day(o.outbound.departs.text), q.depart)
-                + days(o.inbound.flatMap { Fmt.day($0.departs.text) }, q.returning)
-        }
-        let near = month.sorted { (off($0), $0.price) < (off($1), $1.price) }.prefix(30)
-        note = "No recent prices for those exact dates, so these are the closest dates found this month. Check each result's dates."
-        return Array(near)
     }
 
     /// Results after the stops and airline filters, ordered for the selected tab.
@@ -170,85 +141,6 @@ final class SearchStore: ObservableObject {
             return list.sorted { score($0) < score($1) }
         }
     }
-
-    // MARK: Price calendar
-
-    @Published var calendarMonth = Date()
-    @Published private(set) var calendar: [String: Offer] = [:]
-    @Published private(set) var calendarLoading = false
-    @Published private(set) var calendarError: String?
-
-    func loadCalendar() {
-        guard let from, let to else { return }
-        let month = calendarMonth
-        calendarLoading = true
-        calendarError = nil
-        Task {
-            defer { calendarLoading = false }
-            do {
-                let days = try await Travelpayouts.calendar(from: from.code, to: to.code, month: Fmt.apiMonth(month),
-                                                            returning: isReturn)
-                guard Fmt.apiMonth(month) == Fmt.apiMonth(calendarMonth) else { return }
-                calendar = days
-                if days.isEmpty { calendarError = "No recent prices for this month." }
-            } catch {
-                calendar = [:]
-                calendarError = error.localizedDescription
-            }
-        }
-    }
-
-    /// Picks a calendar day: depart then, keep the same trip length, and search.
-    func choose(day: Date) {
-        let length = Calendar.current.dateComponents([.day], from: depart, to: returning).day ?? 7
-        depart = day
-        returning = Calendar.current.date(byAdding: .day, value: max(1, length), to: day)!
-        search()
-    }
-}
-
-// MARK: Explore
-
-@MainActor
-final class ExploreStore: ObservableObject {
-    @Published var from: Place? = Prefs.home
-    @Published var month = Calendar.current.date(byAdding: .month, value: 1, to: Date())!
-    @Published var isReturn = true
-    @Published var directOnly = false
-    @Published private(set) var results: [Offer] = []
-    @Published private(set) var loading = false
-    @Published var error: String?
-
-    /// Next 12 months, for the picker.
-    var months: [Date] {
-        let start = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date()))!
-        return (0..<12).compactMap { Calendar.current.date(byAdding: .month, value: $0, to: start) }
-    }
-
-    func load() {
-        guard let from else { return }
-        loading = true
-        error = nil
-        Task {
-            defer { loading = false }
-            await Places.loadDirectories()
-            do {
-                let m = Fmt.apiMonth(month)
-                let list = try await Travelpayouts.prices(from: from.code, to: nil, departure: m,
-                                                          returning: isReturn ? m : nil, oneWay: !isReturn,
-                                                          directOnly: directOnly, unique: true, limit: 60)
-                // One per destination, cheapest first.
-                var seen = Set<String>()
-                results = list.sorted { $0.price < $1.price }.filter { seen.insert(destination($0)).inserted }
-                if results.isEmpty { error = "No recent prices from \(from.code) for this month." }
-            } catch {
-                results = []
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
-    func destination(_ o: Offer) -> String { o.toCity ?? o.outbound.to }
 }
 
 // MARK: Price alerts
@@ -283,15 +175,11 @@ final class AlertStore: ObservableObject {
     @Published private(set) var alerts: [PriceAlert] = []
     @Published private(set) var checking: Set<UUID> = []
 
-    /// Where watched prices come from: live Duffel fares, else Google Flights
-    /// (SerpApi), else Travelpayouts' recent prices.
-    static var source: Offer.Source {
-        Keys.hasDuffel ? .live : Keys.hasSerpApi ? .google : .cached
-    }
-    /// Google Flights checks use the SerpApi monthly allowance, so they run
-    /// once a day; the others are free and run every 3 hours.
-    static var interval: TimeInterval { source == .google ? 24 * 3600 : 3 * 3600 }
-    static var intervalText: String { source == .google ? "checked daily on Google Flights" : "checked every 3 hours" }
+    /// Where watched prices come from: Google Flights (SerpApi).
+    static let source = Offer.Source.google
+    /// Google Flights checks use the SerpApi monthly allowance, so they run once a day.
+    static let interval: TimeInterval = 24 * 3600
+    static let intervalText = "checked daily on Google Flights"
     private var timer: Timer?
 
     private var file: URL {
@@ -372,14 +260,10 @@ final class AlertStore: ObservableObject {
             var offers: [Offer] = []
             let source = Self.source
             do {
-                switch source {
-                case .live:
-                    offers = try await Duffel.search(q)
-                case .google:
+                if Keys.hasSerpApi {
                     offers = try await SerpApi.search(q).offers
-                case .cached:
-                    offers = try await Travelpayouts.prices(from: q.from.code, to: q.to.code, departure: Fmt.apiDay(q.depart),
-                                                            returning: q.returning.map(Fmt.apiDay), oneWay: !q.isReturn, limit: 5)
+                } else {
+                    failure = "Add a SerpApi key in Settings to check prices on Google Flights."
                 }
             } catch {
                 failure = (error as? Places.APIError)?.message ?? error.localizedDescription
@@ -388,13 +272,7 @@ final class AlertStore: ObservableObject {
             guard let i = alerts.firstIndex(where: { $0.id == id }) else { return }
             guard let cheapest = matching.min(by: { $0.price < $1.price }) else {
                 alerts[i].lastAttempt = Date()
-                alerts[i].lastError = failure ?? {
-                    switch source {
-                    case .live: return "No fares found for these dates."
-                    case .google: return "Google Flights found no fares for these dates."
-                    case .cached: return "No recent fares found for these exact dates. Travelpayouts only has prices people searched lately; add a SerpApi or Duffel key in Settings."
-                    }
-                }()
+                alerts[i].lastError = failure ?? "Google Flights found no fares for these dates."
                 save()
                 return
             }
@@ -412,8 +290,6 @@ final class AlertStore: ObservableObject {
         let cheapest = offers
             .filter { $0.source == source }
             .filter { o in a.query.airline.map { o.flies($0) } ?? true }
-            // Recent (cached) prices can be for nearby dates; only the exact ones count.
-            .filter { o in source != .cached || o.outbound.departs.text.hasPrefix(Fmt.apiDay(q.depart)) }
             .min(by: { $0.price < $1.price })
         guard let cheapest else { return }
         // You're looking at this price, so no notification for it.

@@ -4,6 +4,10 @@
 <dict>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>The Jet Setter screen saver shows a few photos you took on each trip. Copies are kept on this Mac only.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Jet Setter shows contact photos next to Flight Atlases people have shared with you.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Jet Setter looks through your calendars for flights you've booked and lists them under My Upcoming. Nothing leaves your Mac.</string>
 	<key>NSLocationUsageDescription</key>

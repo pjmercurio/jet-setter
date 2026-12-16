@@ -6,11 +6,22 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A90000000000000000000010 /* JetSetterSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* JetSetterSaver.swift */; };
+		A90000000000000000000011 /* MilkyWay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* MilkyWay.swift */; };
+		A90000000000000000000012 /* OptionsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* OptionsWindow.swift */; };
+		A90000000000000000000013 /* Sun.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* Sun.swift */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		A10000000000000000000001 /* JetSetter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; name = JetSetter.app; path = JetSetter.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000003 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		A10000000000000000000004 /* JetSetter.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = JetSetter.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000010 /* JetSetterSaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JetSetterSaver.swift; sourceTree = "<group>"; };
+		A10000000000000000000011 /* MilkyWay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MilkyWay.swift; sourceTree = "<group>"; };
+		A10000000000000000000012 /* OptionsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OptionsWindow.swift; sourceTree = "<group>"; };
+		A10000000000000000000013 /* Sun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sun.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -38,6 +49,7 @@
 				A10000000000000000000003 /* README.md */,
 				A20000000000000000000001 /* JetSetter */,
 				A40000000000000000000003 /* Config */,
+				A40000000000000000000004 /* Screen Saver */,
 				A40000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -57,6 +69,18 @@
 				A10000000000000000000004 /* JetSetter.entitlements */,
 			);
 			path = Config;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000004 /* Screen Saver */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000010 /* JetSetterSaver.swift */,
+				A10000000000000000000011 /* MilkyWay.swift */,
+				A10000000000000000000012 /* OptionsWindow.swift */,
+				A10000000000000000000013 /* Sun.swift */,
+			);
+			name = "Screen Saver";
+			path = tools/screensaver;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -131,6 +155,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A90000000000000000000010 /* JetSetterSaver.swift in Sources */,
+				A90000000000000000000011 /* MilkyWay.swift in Sources */,
+				A90000000000000000000012 /* OptionsWindow.swift in Sources */,
+				A90000000000000000000013 /* Sun.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -45,18 +45,13 @@ struct OfferRow: View {
                     Text(Fmt.price(offer.price, offer.currency))
                         .font(.system(size: 17, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                    Text(offer.source == .google ? (offer.roundTrip ? "round trip" : "total")
-                         : offer.source == .live ? "total" : "per person")
+                    Text(offer.roundTrip ? "round trip" : "total")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }
             HStack(spacing: 6) {
                 Text(airlineText)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                if offer.source == .cached {
-                    Text("· \([offer.outbound.departs.shortDate, offer.inbound?.departs.shortDate].compactMap { $0 }.joined(separator: " – "))")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
                 Spacer()
                 if !offer.outbound.segments.isEmpty {
                     Button { withAnimation(.snappy) { expanded.toggle() } } label: {
@@ -65,12 +60,10 @@ struct OfferRow: View {
                     .buttonStyle(.plain).font(.caption)
                 }
                 if let link = offer.link {
-                    TextLink(offer.source == .google ? "View on Google" : offer.source == .live ? "Find & book" : "View deal",
+                    TextLink("View on Google",
                              url: link, systemImage: "arrow.up.right")
                         .font(.caption.weight(.semibold))
-                        .help(offer.source == .google ? "Opens this search on Google Flights to pick a return and book"
-                              : offer.source == .live ? "Opens this route and dates on Aviasales to compare and book"
-                              : "Opens this fare on Aviasales")
+                        .help("Opens this search on Google Flights to pick a return and book")
                 }
             }
             if expanded {

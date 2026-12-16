@@ -1,12 +1,11 @@
 import SwiftUI
 
 enum Tab: String, CaseIterable, Identifiable {
-    case search, explore, alerts, upcoming, tracking, history
+    case search, alerts, upcoming, tracking, history
     var id: String { rawValue }
     var title: String {
         switch self {
         case .search: return "Search"
-        case .explore: return "Explore"
         case .alerts: return "Watching"
         case .upcoming: return "My Upcoming"
         case .tracking: return "Tracking"
@@ -16,7 +15,6 @@ enum Tab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .search: return "magnifyingglass"
-        case .explore: return "globe.americas"
         case .alerts: return "eye"
         case .upcoming: return "calendar"
         case .tracking: return "dot.radiowaves.left.and.right"
@@ -40,8 +38,7 @@ struct ContentView: View {
             Divider()
             Group {
                 switch tab {
-                case .search: SearchView(goExplore: { tab = .explore })
-                case .explore: ExploreView(open: { tab = .search })
+                case .search: SearchView()
                 case .alerts: AlertsView(open: { tab = .search })
                 case .upcoming: UpcomingView()
                 case .tracking: TrackingView()
@@ -69,9 +66,6 @@ struct ContentView: View {
             .help("Open Flight Atlas")
             .padding(.trailing, 4)
             Menu {
-                Button("Flight Atlas…") {
-                    DispatchQueue.main.async { AtlasWindow.show(history: history, upcoming: upcoming) }
-                }
                 Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show() } }
                 Divider()
                 Button("About Jet Setter") {

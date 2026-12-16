@@ -96,9 +96,9 @@ struct Leg: Hashable {
     }
 }
 
-/// A priced itinerary, from either source.
+/// A priced itinerary, from Google Flights.
 struct Offer: Identifiable, Hashable {
-    enum Source: String { case live = "Live fare", cached = "Recent price", google = "Google Flights" }
+    enum Source: String { case google = "Google Flights" }
 
     var id: String
     var price: Decimal
@@ -110,10 +110,6 @@ struct Offer: Identifiable, Hashable {
     var source: Source
     /// Where to book or see it.
     var link: URL?
-    /// When a cached price was found (Travelpayouts), if known.
-    var seenAt: Date?
-    /// IATA city code of the destination (Travelpayouts), for grouping and names.
-    var toCity: String?
     /// Price covers the return too, though only the outbound is listed (Google Flights).
     var roundTrip = false
 

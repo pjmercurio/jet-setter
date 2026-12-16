@@ -11,16 +11,26 @@ enum AtlasWindow {
 
     static let addFlight = Notification.Name("AtlasAddFlight")
 
+    /// How tall the window's toolbar strip is (52pt on current macOS).
+    static var toolbarHeight: CGFloat {
+        guard let w = window else { return 52 }
+        let h = w.frame.height - w.contentLayoutRect.height
+        return h > 0 ? h : 52
+    }
+
     static func show(history: TripHistory, upcoming: UpcomingStore, add: Bool = false) {
         (NSApp.delegate as? AppDelegate)?.closePopover()
         if window == nil {
-            let root = AtlasView().environmentObject(history).environmentObject(upcoming)
+            let root = AtlasView().environmentObject(history).environmentObject(upcoming).environmentObject(AtlasPeople.shared)
             let w = NSWindow(contentViewController: NSHostingController(rootView: root))
             w.title = "Flight Atlas"
+            // The Globe/Map switch sits where the title would be, over the map.
+            w.titleVisibility = .hidden
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.setContentSize(NSSize(width: 1180, height: 760))
             w.minSize = NSSize(width: 860, height: 560)
             w.isReleasedWhenClosed = false
+            w.acceptsMouseMovedEvents = true   // for the Play button's hover, under the toolbar
             w.setFrameAutosaveName("FlightAtlas")
             w.center()
             window = w
@@ -36,8 +46,12 @@ enum AtlasWindow {
 struct AtlasView: View {
     @EnvironmentObject private var history: TripHistory
     @EnvironmentObject private var upcoming: UpcomingStore
+    @EnvironmentObject private var people: AtlasPeople
 
-    enum Side: String, CaseIterable { case stats = "Statistics", flights = "Flights" }
+    enum Side: String, CaseIterable {
+        case stats = "Statistics", flights = "Flights"
+        var symbol: String { self == .stats ? "chart.bar.fill" : "airplane" }
+    }
     enum Style: String, CaseIterable { case globe = "Globe", map = "Map" }
 
     @State private var side: Side = .stats
@@ -54,14 +68,22 @@ struct AtlasView: View {
     @State private var adding = false
     @State private var editingFlight: PastFlight?
     @State private var zoom = MapZoom()
+    /// Whose atlas is showing: nil for yours, else a shared folder's path.
+    @State private var friendID: String?
+    @State private var sharing = false
+
+    private var viewing: FriendAtlas? { friendID.flatMap { id in people.friends.first { $0.id == id } } }
+
+    /// Your flights, or the friend's being viewed.
+    private var all: [PastFlight] { viewing?.flights ?? history.flights }
 
     private var years: [Int] {
-        Array(Set(history.flights.map { Calendar.current.component(.year, from: $0.date) })).sorted(by: >)
+        Array(Set(all.map { Calendar.current.component(.year, from: $0.date) })).sorted(by: >)
     }
 
     /// Flights in the chosen year and at the chosen airport.
     private var shown: [PastFlight] {
-        history.flights.filter { f in
+        all.filter { f in
             (year.map { Calendar.current.component(.year, from: f.date) == $0 } ?? true)
                 && (airport.map { f.from == $0 || f.to == $0 } ?? true)
         }
@@ -69,7 +91,7 @@ struct AtlasView: View {
 
     var body: some View {
         Group {
-            if history.flights.isEmpty {
+            if history.flights.isEmpty && viewing == nil {
                 empty
             } else {
                 HSplitView {
@@ -102,7 +124,15 @@ struct AtlasView: View {
         } message: {
             Text("Export a CSV first if you might want them back. Auto-add won't bring these back.")
         }
+        .sheet(isPresented: $sharing) { ShareAtlasSheet().environmentObject(history).environmentObject(people) }
         .task { await Places.loadDirectories() }
+        .task {
+            while !Task.isCancelled {
+                await people.refresh()
+                try? await Task.sleep(for: .seconds(120))
+            }
+        }
+        .onChange(of: friendID) { _, _ in year = nil; airport = nil; selection = [] }
         .onReceive(NotificationCenter.default.publisher(for: AtlasWindow.addFlight)) { _ in adding = true }
     }
 
@@ -111,13 +141,14 @@ struct AtlasView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            if !history.flights.isEmpty {
+            peopleMenu
+            if !all.isEmpty {
                 Picker("Year", selection: $year) {
                     Text("All years").tag(Int?.none)
                     Divider()
                     ForEach(years, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
                 }
-                .frame(width: 110)
+                .fixedSize()
                 .help("Show one year")
                 if let a = airport {
                     Button { airport = nil } label: {
@@ -126,32 +157,112 @@ struct AtlasView: View {
                     .help("Show all airports")
                 }
             }
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            if busy { ProgressView().controlSize(.small) }
             Picker("Style", selection: $style) {
                 ForEach(Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
+            .fixedSize()
             .help("Globe or flat map")
-            Button { adding = true } label: { Label("Add Flight", systemImage: "plus") }
-                .help("Add one flight")
-            Menu {
-                Button("From a File (CSV or Excel)…") { chooseFile() }
-                Button("From My Calendars") { Task { await importCalendar() } }
-                    .disabled(upcoming.access == .denied)
-            } label: {
-                Label("Import", systemImage: "square.and.arrow.down")
-            }
-            .help("Add flights from a spreadsheet or your calendars")
-            Menu {
-                Button("Export as CSV…") { export() }.disabled(history.flights.isEmpty)
-                Divider()
-                Button("Remove All Flights…", role: .destructive) { confirmClear = true }.disabled(history.flights.isEmpty)
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
+        }
+        // With the window title hidden, nothing else holds these at the right edge.
+        if #available(macOS 26, *) { ToolbarSpacer(.flexible) }
+        ToolbarItemGroup(placement: .primaryAction) {
+            if busy { ProgressView().controlSize(.small) }
+            if viewing == nil {
+                Button { adding = true } label: { Label("Add Flight", systemImage: "plus") }
+                    .help("Add one flight")
+                Menu {
+                    Button("From a File (CSV or Excel)…") { chooseFile() }
+                    Button("From My Calendars") { Task { await importCalendar() } }
+                        .disabled(upcoming.access == .denied)
+                } label: {
+                    Label("Import", systemImage: "square.and.arrow.down")
+                }
+                .help("Add flights from a spreadsheet or your calendars")
+                Menu {
+                    Button("Export as CSV…") { export() }.disabled(history.flights.isEmpty)
+                    Divider()
+                    Button("Remove All Flights…", role: .destructive) { confirmClear = true }.disabled(history.flights.isEmpty)
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
             }
         }
+    }
+
+    // MARK: People
+
+    private var peopleMenu: some View {
+        Menu {
+            Picker("Atlas", selection: $friendID) {
+                Text("My Atlas").tag(String?.none)
+                ForEach(people.friends) { f in Text("\(f.owner)’s Atlas").tag(String?.some(f.id)) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            Button(people.sharedFolder == nil ? "Share My Atlas…" : "Sharing My Atlas…") { sharing = true }
+            Button("Add a Friend’s Atlas…") { chooseFriendFolder() }
+            Button("Look for Shared Atlases") {
+                Task {
+                    await people.refresh(force: true)
+                    let n = people.friends.count
+                    show(people.problem ?? (n == 0 ? "No atlases shared with you yet. When someone shares theirs, accept the invitation and it shows up here."
+                                                   : "\(n) shared atlas\(n == 1 ? "" : "es") found."))
+                }
+            }
+            if let v = viewing {
+                Divider()
+                Button("Remove \(v.firstName)’s Atlas from This List") { people.hide(v); friendID = nil }
+            }
+            if people.hasHidden {
+                Button("Show Removed Atlases") { Task { await people.showAllHidden() } }
+            }
+        } label: {
+            Label(viewing.map { "\($0.firstName)’s Atlas" } ?? "People",
+                  systemImage: viewing == nil ? "person.2" : "person.crop.circle.fill")
+                .labelStyle(.titleAndIcon)
+        }
+        .help("Share your atlas, or view ones shared with you")
+    }
+
+    private func chooseFriendFolder() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = true
+        p.allowsMultipleSelection = false
+        p.directoryURL = CloudHistory.drive
+        p.message = "Choose a shared Flight Atlas folder"
+        guard p.runModal() == .OK, let url = p.url else { return }
+        Task {
+            if await people.addFolder(url) {
+                friendID = people.friends.first { $0.folder.path == url.path || $0.folder.path == url.deletingLastPathComponent().path }?.id
+            } else if let problem = people.problem {
+                show(problem)
+            }
+        }
+    }
+
+    private func friendCard(_ v: FriendAtlas) -> some View {
+        let mine = Set(history.flights.flatMap { [$0.from, $0.to] })
+        let theirs = Set(v.flights.flatMap { [$0.from, $0.to] })
+        let day = { (f: PastFlight) in "\(PastFlight.dayFormat.string(from: f.date))|\(f.from)|\(f.to)" }
+        let together = Set(history.flights.map(day)).intersection(v.flights.map(day)).count
+        var bits = ["Updated \(v.updated.formatted(.relative(presentation: .named)))",
+                    "\(mine.intersection(theirs).count) airports in common"]
+        if together > 0 { bits.append("\(together) flight\(together == 1 ? "" : "s") together") }
+        return HStack(spacing: 10) {
+            PersonAvatar(name: v.owner, photo: people.photos[v.owner], size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(v.owner)’s Flight Atlas").font(.headline)
+                Text(bits.joined(separator: "  ·  ")).font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Back to My Atlas") { friendID = nil }
+                .controlSize(.small)
+                .padding(.leading, 6)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: Empty
@@ -193,28 +304,30 @@ struct AtlasView: View {
         AtlasMapView(flights: shown, globe: style == .globe, highlighted: airport, zoom: zoom) { code in
             airport = airport == code ? nil : code
         }
-        .overlay(alignment: .topTrailing) { MapZoomButtons(zoom: zoom).padding(.top, 4) }
-        .overlay(alignment: .bottomLeading) { mapSummary }
+        .overlay(alignment: .bottomLeading) {
+            if let v = viewing { friendCard(v).padding(14) }
+        }
+        // Play sits in the toolbar's row, level with the controls on the left, at the
+        // map's right edge. Its height is the toolbar's (the top safe area).
+        .overlay(alignment: .topTrailing) {
+            GeometryReader { g in
+                // This area starts at the window's top edge, so centre the button on the
+                // toolbar's height, inset from the map's right edge like the toolbar's own.
+                PlayButton(enabled: !history.flights.isEmpty && !busy, action: play)
+                    .position(x: g.size.width - 8 - PlayButton.size / 2, y: AtlasWindow.toolbarHeight / 2)
+            }
+        }
         .ignoresSafeArea(edges: .top)
     }
 
-    private var mapSummary: some View {
-        let s = TripStats(flights: shown)
-        return HStack(spacing: 14) {
-            summary("\(s.count)", "flights")
-            summary(Self.distance(s.totalKm), "flown")
-            summary("\(s.airports.count)", "airports")
-            summary("\(s.countries.count)", s.countries.count == 1 ? "country" : "countries")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .padding(14)
-    }
-
-    private func summary(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+    /// Plays the screen saver full screen.
+    private func play() {
+        let screen = NSApp.keyWindow?.screen
+        let flights = history.flights
+        busy = true
+        Task {
+            await SaverPlayer.play(on: screen, flights: flights)
+            busy = false
         }
     }
 
@@ -223,7 +336,7 @@ struct AtlasView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             Picker("", selection: $side) {
-                ForEach(Side.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(Side.allCases, id: \.self) { Label($0.rawValue, systemImage: $0.symbol).labelStyle(.titleAndIcon).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .padding(10)
@@ -255,19 +368,19 @@ struct AtlasView: View {
                 .width(min: 40, ideal: 60)
         }
         .contextMenu(forSelectionType: UUID.self) { ids in
-            if ids.count == 1, let f = history.flights.first(where: { $0.id == ids.first }) {
+            if viewing == nil, ids.count == 1, let f = history.flights.first(where: { $0.id == ids.first }) {
                 Button("Edit Flight…") { editingFlight = f }
             }
-            if !ids.isEmpty {
+            if viewing == nil, !ids.isEmpty {
                 Button("Remove \(ids.count == 1 ? "Flight" : "\(ids.count) Flights")", role: .destructive) {
                     history.remove(ids); selection.subtract(ids)
                 }
             }
         }
         primaryAction: { ids in
-            if ids.count == 1, let f = history.flights.first(where: { $0.id == ids.first }) { editingFlight = f }
+            if viewing == nil, ids.count == 1, let f = history.flights.first(where: { $0.id == ids.first }) { editingFlight = f }
         }
-        .onDeleteCommand { history.remove(selection); selection = [] }
+        .onDeleteCommand { if viewing == nil { history.remove(selection); selection = [] } }
     }
 
     // MARK: Import / export
@@ -608,7 +721,10 @@ struct AtlasMapView: NSViewRepresentable {
             stops.append(Stop(code: code, visits: n, lit: lit, coordinate: c))
         }
         m.addAnnotations(stops)
-        if refit, !lines.isEmpty {
+        if refit, !lines.isEmpty, globe, let mid = Self.middle(visits) {
+            // The globe: turn the busiest part of the world to face you, whole globe in view.
+            m.setCamera(MKMapCamera(lookingAtCenter: mid, fromDistance: 22_000_000, pitch: 0, heading: 0), animated: false)
+        } else if refit, !lines.isEmpty {
             var rect = focusBusiest ? Self.busiest(visits) ?? .null : .null
             if rect.isNull { rect = lines.reduce(MKMapRect.null) { $0.union($1.boundingMapRect) } }
             // A single short hop: don't zoom right in.
@@ -620,6 +736,12 @@ struct AtlasMapView: NSViewRepresentable {
     /// The area holding most visits: airports nearest the visit-weighted middle
     /// (a weighted median, so a few long-haul trips don't drag it), taken until they
     /// cover 85% of all visits.
+    /// The visit-weighted middle of the busiest area, as a coordinate.
+    static func middle(_ visits: [String: Int]) -> CLLocationCoordinate2D? {
+        guard let r = busiest(visits), !r.isNull else { return nil }
+        return MKMapPoint(x: r.midX, y: r.midY).coordinate
+    }
+
     static func busiest(_ visits: [String: Int]) -> MKMapRect? {
         let spots = visits.compactMap { code, n -> (MKMapPoint, Int)? in
             guard let l = Places.location(code) else { return nil }
@@ -699,5 +821,106 @@ struct AtlasMapView: NSViewRepresentable {
                 return true
             }
         }
+    }
+}
+
+/// A contact photo, or initials when there isn't one.
+struct PersonAvatar: View {
+    let name: String
+    let photo: NSImage?
+    var size: CGFloat = 28
+
+    var body: some View {
+        Group {
+            if let photo {
+                Image(nsImage: photo).resizable().scaledToFill()
+            } else {
+                Text(initials)
+                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LinearGradient(colors: [.gray.opacity(0.7), .gray], startPoint: .top, endPoint: .bottom))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var initials: String {
+        name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+    }
+}
+
+/// The round Play button over the Atlas map: lifts on hover, with a pointing hand.
+/// It sits under the window's toolbar strip, which takes mouse events there, so it also
+/// watches the window's clicks and mouse moves itself.
+private struct PlayButton: View {
+    static let size: CGFloat = 36
+    let enabled: Bool
+    let action: () -> Void
+    @State private var hovering = false
+    @State private var pushed = false
+    @State private var frame = CGRect.zero
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "play.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(hovering && enabled ? Color.accentColor : Color.primary)
+                .frame(width: Self.size, height: Self.size)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(hovering && enabled ? 0.3 : 0.12)))
+                .scaleEffect(hovering && enabled ? 1.08 : 1)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
+        .disabled(!enabled)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { frame = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, f in frame = f }
+        })
+        .onAppear(perform: watch)
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            setHover(false)
+        }
+        .help("Play your flights full screen, as the screen saver. Any key, click or mouse move stops it.")
+        .accessibilityLabel("Play")
+    }
+
+    /// Whether a window event falls on the button. SwiftUI's global frame is in the
+    /// window's content view, top-left origin.
+    private func hits(_ event: NSEvent) -> Bool {
+        guard let window = event.window, window.title == "Flight Atlas",
+              let content = window.contentView else { return false }
+        let p = content.convert(event.locationInWindow, from: nil)
+        let y = content.isFlipped ? p.y : content.bounds.height - p.y
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        return hypot(p.x - center.x, y - center.y) <= Self.size / 2
+    }
+
+    private func watch() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .mouseMoved]) { event in
+            let inside = hits(event)
+            if event.type == .mouseMoved {
+                setHover(inside)
+                return event
+            }
+            guard inside, enabled else { return event }
+            action()
+            return nil
+        }
+    }
+
+    private func setHover(_ inside: Bool) {
+        if hovering != inside { hovering = inside }
+        if inside && enabled && !pushed { NSCursor.pointingHand.push(); pushed = true }
+        else if (!inside || !enabled) && pushed { NSCursor.pop(); pushed = false }
     }
 }

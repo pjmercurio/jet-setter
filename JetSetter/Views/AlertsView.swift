@@ -16,7 +16,7 @@ struct AlertsView: View {
                 VStack(spacing: 12) {
                     Image(systemName: "eye").font(.system(size: 32)).foregroundStyle(.tertiary)
                     Text("Not watching any trips yet").font(.headline)
-                    Text("Search for a trip, then tap the eye to watch its price. Flights checks its price (daily on Google Flights, using one SerpApi search a day per trip, or every 3 hours with Duffel or Travelpayouts) and notifies you when it drops.")
+                    Text("Search for a trip, then tap the eye to watch its price. Jet Setter checks its price daily on Google Flights (one SerpApi search a day per trip) and notifies you when it drops.")
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .padding(30)
